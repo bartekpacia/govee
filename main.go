@@ -19,7 +19,7 @@ func main() {
 	cmd := &cli.Command{
 		Name:  "govee",
 		Usage: "control Govee H6006 bulbs over Bluetooth LE",
-		Description: "LAMP is a lamp name (table, drawer), \"all\", or a BLE MAC address.\n" +
+		Description: "LAMP is a lamp name (table, drawer, \"next to bed\"), \"all\", or a BLE MAC address.\n" +
 			"Without LAMP arguments, a command applies to all lamps.",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{

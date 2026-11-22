@@ -24,7 +24,8 @@ govee -v on                    # log decrypted protocol traffic
 GOVEE_TOKEN=… govee mcp       # MCP server for Claude and other clients
 ```
 
-A LAMP is `table`, `drawer`, `all`, or a BLE MAC address.
+A LAMP is `table`, `drawer`, `next to bed`, `all`, or a BLE MAC address.
+Quote `next to bed` in the shell, because the name contains spaces.
 Without LAMP arguments, a command applies to all lamps.
 Lamp names are hard-coded in `knownLamps` in `govee.go`.
 

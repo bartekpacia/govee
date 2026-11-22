@@ -86,11 +86,12 @@ func TestMCP(t *testing.T) {
 
 	t.Run("list lamps", func(t *testing.T) {
 		assertTool(t, "list_lamps", map[string]any{},
-			"drawer 5C:E7:53:C8:3A:37\ntable 5C:E7:53:C7:2D:2F\n")
+			"drawer 5C:E7:53:C8:3A:37\nnext to bed D4:13:68:00:EE:AF\ntable 5C:E7:53:C7:2D:2F\n")
 	})
 	t.Run("turn on every lamp", func(t *testing.T) {
 		assertTool(t, "turn_on", map[string]any{},
 			"drawer 5C:E7:53:C8:3A:37 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n"+
+				"next to bed D4:13:68:00:EE:AF 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n"+
 				"table 5C:E7:53:C7:2D:2F 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n")
 	})
 	t.Run("color by name", func(t *testing.T) {
@@ -104,7 +105,8 @@ func TestMCP(t *testing.T) {
 	t.Run("duplicate lamps are sent once", func(t *testing.T) {
 		assertTool(t, "turn_off", map[string]any{"lamps": []string{"table", "table", "all"}},
 			"table 5C:E7:53:C7:2D:2F 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n"+
-				"drawer 5C:E7:53:C8:3A:37 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n")
+				"drawer 5C:E7:53:C8:3A:37 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n"+
+				"next to bed D4:13:68:00:EE:AF 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n")
 	})
 	t.Run("scan does not use bluetooth in a dry run", func(t *testing.T) {
 		assertTool(t, "scan_lamps", map[string]any{}, "dry-run: not scanning\n")

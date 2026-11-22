@@ -252,27 +252,38 @@ func (s *session) handshake(ctx context.Context) error {
 }
 
 // exchange sends one packet and waits for the reply, which must echo
-// the packet's first two bytes.
+// the packet's first two bytes. Bulbs also push status packets; those are ignored.
 func (s *session) exchange(ctx context.Context, key, p []byte) ([]byte, error) {
+	for {
+		select {
+		case <-s.notify:
+		default:
+			goto drained
+		}
+	}
+drained:
 	s.logf("%s: tx % x", s.device.Address, p)
 	if _, err := s.write.WriteWithoutResponse(encrypt(key, p)); err != nil {
 		return nil, fmt.Errorf("write: %w", err)
 	}
-	select {
-	case b := <-s.notify:
-		if len(b) != packetLen {
-			return nil, fmt.Errorf("unexpected %d-byte reply", len(b))
+	deadline := time.After(replyTimeout)
+	for {
+		select {
+		case b := <-s.notify:
+			if len(b) != packetLen {
+				return nil, fmt.Errorf("unexpected %d-byte reply", len(b))
+			}
+			reply := decrypt(key, b)
+			s.logf("%s: rx % x", s.device.Address, reply)
+			if reply[0] != p[0] || reply[1] != p[1] {
+				continue
+			}
+			return reply, nil
+		case <-deadline:
+			return nil, errors.New("no reply from lamp")
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		reply := decrypt(key, b)
-		s.logf("%s: rx % x", s.device.Address, reply)
-		if reply[0] != p[0] || reply[1] != p[1] {
-			return nil, fmt.Errorf("unexpected reply % x", reply)
-		}
-		return reply, nil
-	case <-time.After(replyTimeout):
-		return nil, errors.New("no reply from lamp")
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 }
 

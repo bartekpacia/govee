@@ -30,8 +30,9 @@ var psk = []byte("MakingLifeSmarte")
 
 // knownLamps maps lamp names to their BLE addresses.
 var knownLamps = map[string]string{
-	"table":  "5C:E7:53:C7:2D:2F",
-	"drawer": "5C:E7:53:C8:3A:37",
+	"table":       "5C:E7:53:C7:2D:2F",
+	"drawer":      "5C:E7:53:C8:3A:37",
+	"next to bed": "D4:13:68:00:EE:AF",
 }
 
 // namedColors maps color names to RGB hex.
