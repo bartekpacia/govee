@@ -24,10 +24,15 @@ govee -v on                    # log decrypted protocol traffic
 GOVEE_TOKEN=… govee mcp       # MCP server for Claude and other clients
 ```
 
-A LAMP is `table`, `drawer`, `next to bed`, `all`, or a BLE MAC address.
-Quote `next to bed` in the shell, because the name contains spaces.
+A LAMP is a name from the lamps file, `all`, or a BLE MAC address.
+Quote a name that contains spaces, such as `next to bed`.
 Without LAMP arguments, a command applies to all lamps.
-Lamp names are hard-coded in `knownLamps` in `govee.go`.
+
+The lamps file is a JSON object of name to BLE address.
+`govee` reads `/etc/govee-lamps.json` when that file exists,
+and `lamps.json` in the current directory otherwise.
+`--lamps` selects a different file.
+`lamps.json` in this repo is one such file.
 
 On Linux it talks to BlueZ over D-Bus, so it doesn't need root.
 Only one BLE client can be connected to a bulb at a time:
@@ -58,8 +63,11 @@ Put a TLS reverse proxy (Caddy, nginx) in front before the server
 is reachable from the internet; over plain HTTP the token travels in the clear.
 Anyone with the token can change the lights, and nothing else.
 
-Run it as a service, with the token in a file only its user can read
-(`/etc/govee.env`, mode `600`):
+Run it as a service.
+Put the token in a file only its user can read
+(`/etc/govee.env`, mode `600`),
+and copy the lamps file to `/etc/govee-lamps.json`,
+which is the path the binary reads when that file exists:
 
 ```
 GOVEE_TOKEN=paste-a-long-random-token

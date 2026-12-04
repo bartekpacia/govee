@@ -71,6 +71,7 @@ func TestCLI(t *testing.T) {
 			name: "on without lamps means all lamps",
 			args: []string{"--dry-run", "on"},
 			wantStdout: "" +
+				"bathroom D4:13:68:00:E3:45 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n" +
 				"drawer 5C:E7:53:C8:3A:37 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n" +
 				"next to bed D4:13:68:00:EE:AF 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n" +
 				"table 5C:E7:53:C7:2D:2F 33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33\n",
@@ -127,6 +128,7 @@ func TestCLI(t *testing.T) {
 			args: []string{"--dry-run", "off", "table", "table", "all"},
 			wantStdout: "" +
 				"table 5C:E7:53:C7:2D:2F 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n" +
+				"bathroom D4:13:68:00:E3:45 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n" +
 				"drawer 5C:E7:53:C8:3A:37 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n" +
 				"next to bed D4:13:68:00:EE:AF 33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32\n",
 		},
@@ -138,7 +140,7 @@ func TestCLI(t *testing.T) {
 		{
 			name:       "unknown lamp",
 			args:       []string{"--dry-run", "on", "kitchen"},
-			wantStderr: `govee: unknown lamp "kitchen" (want drawer, next to bed, table, all, or a MAC address)`,
+			wantStderr: `govee: unknown lamp "kitchen" (want bathroom, drawer, next to bed, table, all, or a MAC address)`,
 			wantCode:   1,
 		},
 		{

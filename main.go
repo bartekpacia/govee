@@ -19,9 +19,15 @@ func main() {
 	cmd := &cli.Command{
 		Name:  "govee",
 		Usage: "control Govee H6006 bulbs over Bluetooth LE",
-		Description: "LAMP is a lamp name (table, drawer, \"next to bed\"), \"all\", or a BLE MAC address.\n" +
-			"Without LAMP arguments, a command applies to all lamps.",
+		Description: "LAMP is a name from the lamps file, \"all\", or a BLE MAC address.\n" +
+			"Without LAMP arguments, a command applies to all lamps.\n" +
+			"The lamps file is a JSON object of name to BLE address.",
 		Flags: []cli.Flag{
+			&cli.StringFlag{
+				Name:  "lamps",
+				Usage: "JSON file mapping lamp names to BLE addresses",
+				Value: defaultLampsPath(),
+			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
 				Usage: "print the plaintext packets instead of sending them",
@@ -166,6 +172,9 @@ func main() {
 				},
 				Action: serveMCP,
 			},
+		},
+		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			return ctx, loadLamps(cmd.String("lamps"))
 		},
 	}
 

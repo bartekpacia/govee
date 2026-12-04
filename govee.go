@@ -5,10 +5,12 @@ import (
 	"crypto/cipher"
 	"crypto/rc4"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
 	"net"
+	"os"
 	"slices"
 	"strings"
 )
@@ -29,10 +31,46 @@ const packetLen = 20
 var psk = []byte("MakingLifeSmarte")
 
 // knownLamps maps lamp names to their BLE addresses.
-var knownLamps = map[string]string{
-	"table":       "5C:E7:53:C7:2D:2F",
-	"drawer":      "5C:E7:53:C8:3A:37",
-	"next to bed": "D4:13:68:00:EE:AF",
+// loadLamps fills it from a JSON object, such as {"bathroom": "D4:13:68:00:E3:45"}.
+var knownLamps map[string]string
+
+// defaultLampsPath is /etc/govee-lamps.json when that file exists,
+// so a service does not depend on the process working directory.
+// Otherwise it is lamps.json in the current directory.
+func defaultLampsPath() string {
+	const system = "/etc/govee-lamps.json"
+	if _, err := os.Stat(system); err == nil {
+		return system
+	}
+	return "lamps.json"
+}
+
+// loadLamps replaces knownLamps with the names in path.
+func loadLamps(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read lamps %s: %w", path, err)
+	}
+	var raw map[string]string
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return fmt.Errorf("parse lamps %s: %w", path, err)
+	}
+	if len(raw) == 0 {
+		return fmt.Errorf("lamps file %s has no lamps", path)
+	}
+	lamps := make(map[string]string, len(raw))
+	for name, addr := range raw {
+		if name == "" || name == "all" {
+			return fmt.Errorf("lamp name %q is not allowed", name)
+		}
+		hw, err := net.ParseMAC(addr)
+		if err != nil || len(hw) != 6 {
+			return fmt.Errorf("lamp %q has invalid address %q", name, addr)
+		}
+		lamps[name] = strings.ToUpper(hw.String())
+	}
+	knownLamps = lamps
+	return nil
 }
 
 // namedColors maps color names to RGB hex.
