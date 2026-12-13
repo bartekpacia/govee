@@ -146,10 +146,13 @@ func main() {
 			},
 			{
 				Name:  "mcp",
-				Usage: "serve an MCP endpoint that controls the lamps",
+				Usage: "serve an MCP endpoint and a REST API that control the lamps",
 				Description: "Listens for MCP clients (Claude, for example) at http://LISTEN/PATH,\n" +
-					"default http://127.0.0.1:8080/mcp. Every request needs the header\n" +
-					"\"Authorization: Bearer TOKEN\"; set the token with --token or GOVEE_TOKEN.\n\n" +
+					"default http://127.0.0.1:8080/mcp, and a REST API at http://LISTEN/api\n" +
+					"for the Shortcuts app and other HTTP clients.\n" +
+					"The REST paths are GET /api/lamps, POST /api/on, POST /api/off, and POST /api/color.\n" +
+					"Every request needs the header \"Authorization: Bearer TOKEN\";\n" +
+					"set the token with --token or GOVEE_TOKEN.\n\n" +
 					"The process has to run within Bluetooth range of the bulbs.\n" +
 					"Put a TLS reverse proxy in front of it before exposing it on the internet;\n" +
 					"over plain HTTP the token would travel in the clear.",

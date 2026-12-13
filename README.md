@@ -54,6 +54,7 @@ The original Pi Zero and the Pico do not.
 
 It listens on `127.0.0.1:8080` and rejects every request that
 does not send `Authorization: Bearer TOKEN`.
+The same process serves a REST API at `/api`, described below.
 The token is required, at least 26 characters long, and comes from
 `--token` or `GOVEE_TOKEN`; `openssl rand -hex 16` makes a good one.
 `--dry-run` works the same way as on the other commands:
@@ -75,7 +76,7 @@ GOVEE_TOKEN=paste-a-long-random-token
 
 ```
 [Unit]
-Description=Govee lamp MCP server
+Description=Govee lamp server
 After=bluetooth.target
 
 [Service]
@@ -108,6 +109,74 @@ with the value `Bearer ` followed by the token.
 
 `govee music` stays a local command. It listens to the audio
 playing on the machine it runs on, which a Pi in the corner usually is not.
+
+## REST API
+
+`GET /api/lamps` lists the known lamps.
+`POST /api/on` and `POST /api/off` turn lamps on and off.
+`POST /api/color` sets a color.
+This is the interface the Shortcuts app on iPhone calls.
+It is the same process as `govee mcp`, with the same token.
+
+The phone is a different machine,
+so `127.0.0.1` in a shortcut does not reach the bulbs.
+Use the https address of the reverse proxy.
+Over plain HTTP the token travels in the clear, same as for MCP.
+
+Omitting the lamp names changes every known lamp.
+Name lamps with a repeated `lamp` query parameter, or a JSON array `lamps`.
+A field in the body replaces the same field from the query.
+
+```
+POST /api/color?lamp=table&color=red&brightness=30
+```
+
+```
+POST /api/color
+Content-Type: application/json
+
+{"lamps": ["next to bed"], "color": "orange", "brightness": 40}
+```
+
+`color` is a name or `RRGGBB` hex, the same as `govee color`.
+`brightness` is a percent from 1 to 100 and defaults to 100.
+It dims by scaling the color.
+A form body (`application/x-www-form-urlencoded`) accepts the same fields as the query.
+
+In Shortcuts, add Get Contents of URL.
+Set the method to POST, the URL as above,
+and a header `Authorization` whose value is `Bearer ` followed by the token.
+For a JSON body, set Request Body to JSON.
+That is the easier way to name a lamp that contains a space,
+because Shortcuts encodes the JSON for you.
+
+The response is JSON:
+
+```json
+{"ok": true, "results": [{"name": "table", "address": "5C:E7:53:C7:2D:2F", "ok": true}]}
+```
+
+`ok` is false when a named lamp could not be commanded.
+The status stays 200 in that case,
+so a shortcut has to read `ok` and not treat HTTP success as "the lamps changed".
+A missing or wrong token is 401 and no lamp changes.
+The token sits in the shortcut in plain text.
+Anyone who can open that shortcut can read it, so don't share the shortcut.
+
+With `--dry-run`, `dryRun` is true and each result includes the `packet` that would have been sent.
+
+## Home app
+
+These H6006 bulbs do not speak HomeKit,
+so they do not appear in Home.app on their own.
+A bridge on this machine could advertise each lamp as a HomeKit light
+and translate On, Hue, and Brightness into the same Bluetooth commands.
+That bridge is not part of this program.
+Home.app sends a stream of color updates while you drag the color wheel.
+`on`, `off`, and `color` each scan and connect again,
+which takes a few seconds.
+The bridge would have to keep the Bluetooth connections open,
+or those controls would stall.
 
 ## Music mode
 

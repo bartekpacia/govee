@@ -26,7 +26,7 @@ const minTokenLen = 26
 // scan or connect at once, and a client may call tools in parallel.
 var radio sync.Mutex
 
-// serveMCP serves an MCP endpoint that controls the lamps.
+// serveMCP serves an MCP endpoint and a REST API that control the lamps.
 // It returns when ctx is canceled (interrupt or SIGTERM).
 func serveMCP(ctx context.Context, cmd *cli.Command) error {
 	token := cmd.String("token")
@@ -38,8 +38,14 @@ func serveMCP(ctx context.Context, cmd *cli.Command) error {
 	if path == "" || !strings.HasPrefix(path, "/") || strings.Contains(path, "?") {
 		return fmt.Errorf("invalid path %q (want an absolute path like /mcp)", path)
 	}
+	if path == "/api" || strings.HasPrefix(path, "/api/") {
+		return fmt.Errorf("invalid path %q (it overlaps the REST API under /api)", path)
+	}
 
-	server := newMCPServer(logger(cmd), cmd.Bool("dry-run"), cmd.Duration("timeout"))
+	logf := logger(cmd)
+	dry := cmd.Bool("dry-run")
+	timeout := cmd.Duration("timeout")
+	server := newMCPServer(logf, dry, timeout)
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{
@@ -56,6 +62,7 @@ func serveMCP(ctx context.Context, cmd *cli.Command) error {
 
 	mux := http.NewServeMux()
 	mux.Handle(path, requireBearer(token, handler))
+	mountAPI(mux, token, &apiHandler{logf: logf, dry: dry, timeout: timeout})
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -69,6 +76,7 @@ func serveMCP(ctx context.Context, cmd *cli.Command) error {
 	go func() { errc <- srv.Serve(ln) }()
 
 	fmt.Fprintf(cmd.Root().Writer, "listening on http://%s%s\n", ln.Addr(), path)
+	fmt.Fprintf(cmd.Root().Writer, "rest api on http://%s/api\n", ln.Addr())
 
 	select {
 	case <-ctx.Done():
@@ -230,23 +238,19 @@ func (t *mcpTools) send(ctx context.Context, names []string, payload []byte) (*m
 	if t.dry {
 		return textResult(formatPackets(lamps, payload)), nil, nil
 	}
-	radio.Lock()
-	defer radio.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, t.timeout)
-	defer cancel()
-	results, err := sendAll(ctx, lamps, payload, t.logf)
+	outcomes, err := deliver(ctx, t.timeout, t.logf, lamps, payload)
 	if err != nil {
 		return nil, nil, err
 	}
 	var b strings.Builder
 	failed := false
-	for i, l := range lamps {
-		if results[i] != nil {
+	for _, o := range outcomes {
+		if o.err != nil {
 			failed = true
-			fmt.Fprintf(&b, "%s: %s\n", l.name, results[i])
+			fmt.Fprintf(&b, "%s: %s\n", o.lamp.name, o.err)
 			continue
 		}
-		fmt.Fprintf(&b, "%s: ok\n", l.name)
+		fmt.Fprintf(&b, "%s: ok\n", o.lamp.name)
 	}
 	res := textResult(b.String())
 	res.IsError = failed
