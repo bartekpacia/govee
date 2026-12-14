@@ -26,13 +26,28 @@ type apiHandler struct {
 
 // mountAPI registers the REST API on mux.
 // Every route requires the same bearer token as the MCP endpoint.
+// Wrong methods and unknown paths are JSON, same as the other API errors,
+// so a client can decode every response from /api the same way.
 func mountAPI(mux *http.ServeMux, token string, h *apiHandler) {
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/lamps", h.list)
-	api.HandleFunc("POST /api/on", h.power(true))
-	api.HandleFunc("POST /api/off", h.power(false))
-	api.HandleFunc("POST /api/color", h.color)
-	mux.Handle("/api/", requireBearer(token, api))
+	handle := func(method, path string, fn http.HandlerFunc) {
+		api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != method {
+				w.Header().Set("Allow", method)
+				writeAPIError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed (want %s)", method))
+				return
+			}
+			fn(w, r)
+		})
+	}
+	handle(http.MethodGet, "/api/lamps", h.list)
+	handle(http.MethodPost, "/api/on", h.power(true))
+	handle(http.MethodPost, "/api/off", h.power(false))
+	handle(http.MethodPost, "/api/color", h.color)
+	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeAPIError(w, http.StatusNotFound, fmt.Errorf("unknown endpoint %s %s", r.Method, r.URL.Path))
+	})
+	mux.Handle("/api/", requireBearerJSON(token, api))
 }
 
 type apiLamp struct {
@@ -41,9 +56,10 @@ type apiLamp struct {
 }
 
 type apiRequest struct {
-	Lamps      []string `json:"lamps,omitempty"`
-	Color      string   `json:"color,omitempty"`
-	Brightness *int     `json:"brightness,omitempty"`
+	Lamps      []string
+	LampsSet   bool // true when the client named lamps, including an empty list
+	Color      string
+	Brightness *int
 }
 
 type apiResult struct {
@@ -82,7 +98,12 @@ func (h *apiHandler) power(on bool) http.HandlerFunc {
 			writeAPIError(w, http.StatusBadRequest, errors.New("this endpoint takes lamps only; POST /api/color sets a color"))
 			return
 		}
-		h.command(w, r, in.Lamps, powerPacket(on))
+		names, err := lampNames(in)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, err)
+			return
+		}
+		h.command(w, r, names, powerPacket(on))
 	}
 }
 
@@ -105,15 +126,30 @@ func (h *apiHandler) color(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
-	h.command(w, r, in.Lamps, payload)
+	names, err := lampNames(in)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err)
+		return
+	}
+	h.command(w, r, names, payload)
+}
+
+// lampNames returns the lamps the client named.
+// An omitted list means every lamp. An explicit empty list does not:
+// a shortcut that built the array wrong would otherwise change the whole room.
+func lampNames(in apiRequest) ([]string, error) {
+	if in.LampsSet && len(in.Lamps) == 0 {
+		return nil, errors.New("lamps is empty; omit it to use every lamp")
+	}
+	return in.Lamps, nil
 }
 
 // command resolves lamps and sends payload.
 // A bad lamp name is 400.
 // A Bluetooth failure that prevents any send is 500.
-// If a named lamp cannot be commanded, the status is still 200 and ok is false,
-// so the body can say which of several lamps failed.
-// Callers have to read ok. HTTP success does not mean every lamp changed.
+// If a named lamp cannot be commanded, the status is 502 and ok is false.
+// The body still lists every lamp, including the ones that changed.
+// Shortcuts treats 502 as a failed action, which is what you want when a bulb did not change.
 func (h *apiHandler) command(w http.ResponseWriter, r *http.Request, names []string, payload []byte) {
 	lamps, err := resolveLamps(names)
 	if err != nil {
@@ -146,7 +182,11 @@ func (h *apiHandler) command(w http.ResponseWriter, r *http.Request, names []str
 		}
 		body.Results = append(body.Results, result)
 	}
-	writeJSON(w, http.StatusOK, body)
+	status := http.StatusOK
+	if !body.OK {
+		status = http.StatusBadGateway
+	}
+	writeJSON(w, status, body)
 }
 
 // readAPIRequest reads lamps, color, and brightness from the query string,
@@ -161,7 +201,8 @@ func readAPIRequest(w http.ResponseWriter, r *http.Request) (apiRequest, error) 
 			return apiRequest{}, apiError{status: http.StatusBadRequest, err: fmt.Errorf("unknown parameter %q", key)}
 		}
 	}
-	in := apiRequest{Lamps: q["lamp"], Color: strings.TrimSpace(q.Get("color"))}
+	_, lampsSet := q["lamp"]
+	in := apiRequest{Lamps: q["lamp"], LampsSet: lampsSet, Color: strings.TrimSpace(q.Get("color"))}
 	if b := strings.TrimSpace(q.Get("brightness")); b != "" {
 		n, err := strconv.Atoi(b)
 		if err != nil {
@@ -203,7 +244,13 @@ func readAPIRequest(w http.ResponseWriter, r *http.Request) (apiRequest, error) 
 func mergeJSON(in apiRequest, body io.Reader) (apiRequest, error) {
 	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	var parsed apiRequest
+	// Raw fields so a present empty value is different from an omitted one.
+	// "color":"" replaces a query color. An absent color does not.
+	var parsed struct {
+		Lamps      json.RawMessage `json:"lamps"`
+		Color      json.RawMessage `json:"color"`
+		Brightness *int            `json:"brightness"`
+	}
 	if err := dec.Decode(&parsed); err != nil {
 		if errors.Is(err, io.EOF) {
 			return in, nil
@@ -214,15 +261,49 @@ func mergeJSON(in apiRequest, body io.Reader) (apiRequest, error) {
 		return apiRequest{}, apiError{status: http.StatusBadRequest, err: errors.New("invalid JSON: extra data after the object")}
 	}
 	if parsed.Lamps != nil {
-		in.Lamps = parsed.Lamps
+		names, err := decodeStringList(parsed.Lamps, "lamps")
+		if err != nil {
+			return apiRequest{}, err
+		}
+		in.Lamps = names
+		in.LampsSet = true
 	}
-	if parsed.Color != "" {
-		in.Color = parsed.Color
+	if parsed.Color != nil {
+		color, err := decodeString(parsed.Color, "color")
+		if err != nil {
+			return apiRequest{}, err
+		}
+		in.Color = color
 	}
 	if parsed.Brightness != nil {
 		in.Brightness = parsed.Brightness
 	}
 	return in, nil
+}
+
+func decodeStringList(raw json.RawMessage, field string) ([]string, error) {
+	if string(raw) == "null" {
+		return []string{}, nil
+	}
+	var names []string
+	if err := json.Unmarshal(raw, &names); err != nil {
+		return nil, apiError{status: http.StatusBadRequest, err: fmt.Errorf("invalid %s: %w", field, err)}
+	}
+	if names == nil {
+		names = []string{}
+	}
+	return names, nil
+}
+
+func decodeString(raw json.RawMessage, field string) (string, error) {
+	if string(raw) == "null" {
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", apiError{status: http.StatusBadRequest, err: fmt.Errorf("invalid %s: %w", field, err)}
+	}
+	return s, nil
 }
 
 func mergeForm(in apiRequest, r *http.Request) (apiRequest, error) {
@@ -238,9 +319,10 @@ func mergeForm(in apiRequest, r *http.Request) (apiRequest, error) {
 	}
 	if _, ok := r.PostForm["lamp"]; ok {
 		in.Lamps = r.PostForm["lamp"]
+		in.LampsSet = true
 	}
-	if c := r.PostForm.Get("color"); c != "" {
-		in.Color = c
+	if _, ok := r.PostForm["color"]; ok {
+		in.Color = strings.TrimSpace(r.PostForm.Get("color"))
 	}
 	if b := r.PostForm.Get("brightness"); b != "" {
 		n, err := strconv.Atoi(strings.TrimSpace(b))

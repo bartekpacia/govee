@@ -125,7 +125,10 @@ Over plain HTTP the token travels in the clear, same as for MCP.
 
 Omitting the lamp names changes every known lamp.
 Name lamps with a repeated `lamp` query parameter, or a JSON array `lamps`.
-A field in the body replaces the same field from the query.
+An empty `lamps` array is an error.
+A field that is present in the body replaces the same field from the query,
+including an empty `color`.
+A field that is absent leaves the query value alone.
 
 ```
 POST /api/color?lamp=table&color=red&brightness=30
@@ -139,6 +142,10 @@ Content-Type: application/json
 ```
 
 `color` is a name or `RRGGBB` hex, the same as `govee color`.
+In a query string, write `ff8000`, not `#ff8000`.
+A `#` starts the URL fragment, and the fragment is never sent,
+so the server sees no color.
+`%23ff8000` does arrive, and a JSON body can contain `#ff8000`.
 `brightness` is a percent from 1 to 100 and defaults to 100.
 It dims by scaling the color.
 A form body (`application/x-www-form-urlencoded`) accepts the same fields as the query.
@@ -156,10 +163,11 @@ The response is JSON:
 {"ok": true, "results": [{"name": "table", "address": "5C:E7:53:C7:2D:2F", "ok": true}]}
 ```
 
-`ok` is false when a named lamp could not be commanded.
-The status stays 200 in that case,
-so a shortcut has to read `ok` and not treat HTTP success as "the lamps changed".
-A missing or wrong token is 401 and no lamp changes.
+When a named lamp cannot be commanded, the status is 502 and `ok` is false.
+The body still lists every lamp, including the ones that changed.
+Shortcuts treats 502 as a failed action.
+A missing or wrong token is 401, with a JSON body, and no lamp changes.
+An unknown path is 404 and a wrong method is 405, also JSON.
 The token sits in the shortcut in plain text.
 Anyone who can open that shortcut can read it, so don't share the shortcut.
 
