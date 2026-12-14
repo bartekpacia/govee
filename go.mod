@@ -3,6 +3,7 @@ module github.com/bartekpacia/govee
 go 1.27.1
 
 require (
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	github.com/urfave/cli/v3 v3.14.0
 	tinygo.org/x/bluetooth v0.16.0
@@ -10,7 +11,6 @@ require (
 
 require (
 	github.com/go-ole/go-ole v1.2.6 // indirect
-	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/saltosystems/winrt-go v0.0.0-20260317170058-9c2fec580d96 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect

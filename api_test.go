@@ -52,19 +52,21 @@ func TestREST(t *testing.T) {
 	bearer := "Bearer " + token
 
 	t.Run("missing token", func(t *testing.T) {
-		status, hdr, _ := do(t, http.MethodGet, base+"/api/lamps", "", "", "")
+		status, hdr, body := do(t, http.MethodGet, base+"/api/lamps", "", "", "")
 		if status != http.StatusUnauthorized {
 			t.Errorf("status = %d, want 401", status)
 		}
 		if !strings.HasPrefix(hdr.Get("WWW-Authenticate"), "Bearer") {
 			t.Errorf("WWW-Authenticate = %q, want a Bearer challenge", hdr.Get("WWW-Authenticate"))
 		}
+		assertJSONError(t, body, "unauthorized")
 	})
 	t.Run("wrong token", func(t *testing.T) {
-		status, _, _ := do(t, http.MethodPost, base+"/api/on", "Bearer nope", "", "")
+		status, _, body := do(t, http.MethodPost, base+"/api/on", "Bearer nope", "", "")
 		if status != http.StatusUnauthorized {
-			t.Errorf("status = %d, want 401", status)
+			t.Errorf("status = %d, want 401 (body %s)", status, body)
 		}
+		assertJSONError(t, body, "unauthorized")
 	})
 	t.Run("scheme is case-insensitive", func(t *testing.T) {
 		status, _, _ := do(t, http.MethodGet, base+"/api/lamps", "bearer "+token, "", "")
@@ -161,6 +163,18 @@ func TestREST(t *testing.T) {
 			{"drawer", "5C:E7:53:C8:3A:37", "33 05 0d ff 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 44"},
 		})
 	})
+	t.Run("encoded hash is a hex color", func(t *testing.T) {
+		// A raw # in the URL is a fragment and never arrives. %23 does.
+		assertCommand(t, http.MethodPost, base+"/api/color?lamp=drawer&color=%23ff8000", "", "", true, []apiWant{
+			{"drawer", "5C:E7:53:C8:3A:37", "33 05 0d ff 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 44"},
+		})
+	})
+	t.Run("omitted color keeps the query", func(t *testing.T) {
+		assertCommand(t, http.MethodPost, base+"/api/color?lamp=drawer&color=ff8000", "application/json",
+			`{"lamps":["drawer"]}`, true, []apiWant{
+				{"drawer", "5C:E7:53:C8:3A:37", "33 05 0d ff 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 44"},
+			})
+	})
 	t.Run("JSON lamps replace the query", func(t *testing.T) {
 		assertCommand(t, http.MethodPost, base+"/api/off?lamp=table", "application/json; charset=utf-8",
 			`{"lamps":["drawer"]}`, true, []apiWant{
@@ -210,6 +224,18 @@ func TestREST(t *testing.T) {
 	t.Run("missing color", func(t *testing.T) {
 		assertAPIError(t, http.MethodPost, base+"/api/color", "", "", http.StatusBadRequest, "missing color")
 	})
+	t.Run("empty color replaces the query", func(t *testing.T) {
+		assertAPIError(t, http.MethodPost, base+"/api/color?lamp=table&color=red", "application/json",
+			`{"color":""}`, http.StatusBadRequest, "missing color")
+	})
+	t.Run("empty lamps array is an error", func(t *testing.T) {
+		assertAPIError(t, http.MethodPost, base+"/api/on", "application/json",
+			`{"lamps":[]}`, http.StatusBadRequest, "lamps is empty")
+	})
+	t.Run("empty lamps array replaces the query", func(t *testing.T) {
+		assertAPIError(t, http.MethodPost, base+"/api/on?lamp=table", "application/json",
+			`{"lamps":[]}`, http.StatusBadRequest, "lamps is empty")
+	})
 	t.Run("on rejects a color", func(t *testing.T) {
 		assertAPIError(t, http.MethodPost, base+"/api/on?color=red", "", "", http.StatusBadRequest, "POST /api/color")
 	})
@@ -237,22 +263,25 @@ func TestREST(t *testing.T) {
 			`{"color":"`+strings.Repeat("a", 70_000)+`"}`, http.StatusRequestEntityTooLarge, "too large")
 	})
 	t.Run("GET is not a way to turn lamps on", func(t *testing.T) {
-		status, _, _ := do(t, http.MethodGet, base+"/api/on", bearer, "", "")
+		status, _, body := do(t, http.MethodGet, base+"/api/on", bearer, "", "")
 		if status != http.StatusMethodNotAllowed {
-			t.Errorf("status = %d, want 405", status)
+			t.Errorf("status = %d, want 405 (body %s)", status, body)
 		}
+		assertJSONError(t, body, "method not allowed")
 	})
 	t.Run("unknown path", func(t *testing.T) {
-		status, _, _ := do(t, http.MethodPost, base+"/api/brightness", bearer, "", "")
+		status, _, body := do(t, http.MethodPost, base+"/api/brightness", bearer, "", "")
 		if status != http.StatusNotFound {
-			t.Errorf("status = %d, want 404", status)
+			t.Errorf("status = %d, want 404 (body %s)", status, body)
 		}
+		assertJSONError(t, body, "unknown endpoint")
 	})
 	t.Run("wrong method without a token stays 401", func(t *testing.T) {
-		status, _, _ := do(t, http.MethodGet, base+"/api/on", "", "", "")
+		status, _, body := do(t, http.MethodGet, base+"/api/on", "", "", "")
 		if status != http.StatusUnauthorized {
-			t.Errorf("status = %d, want 401", status)
+			t.Errorf("status = %d, want 401 (body %s)", status, body)
 		}
+		assertJSONError(t, body, "unauthorized")
 	})
 }
 
@@ -265,6 +294,19 @@ func TestRESTPathOverlap(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "overlaps the REST API") {
 		t.Errorf("output = %q, want it to mention the overlap", out)
+	}
+}
+
+func assertJSONError(t *testing.T, body []byte, want string) {
+	t.Helper()
+	var got struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if !strings.Contains(got.Error, want) {
+		t.Errorf("error = %q, want it to contain %q", got.Error, want)
 	}
 }
 

@@ -174,6 +174,76 @@ type session struct {
 	logf   logFunc
 }
 
+// maxConnectTimeout is the longest ConnectionTimeout the BLE stack can store.
+// The unit is 625µs in a uint16, which overflows just past 41s and would
+// become a few milliseconds.
+const maxConnectTimeout = 40 * time.Second
+
+// dialPeripheral and abortPeripheral are the platform connect and its cancel.
+// Tests replace them. Production Connect does not take a context.
+var dialPeripheral = func(ctx context.Context, adapter *bluetooth.Adapter, addr bluetooth.Address) (bluetooth.Device, error) {
+	return adapter.Connect(addr, connectionParams(ctx))
+}
+
+var abortPeripheral = abortPlatformConnect
+
+// connectionParams carries the context deadline into stacks that honor
+// ConnectionTimeout (Darwin does; Linux ignores it and is cancelled
+// through abortPeripheral instead).
+func connectionParams(ctx context.Context) bluetooth.ConnectionParams {
+	d := maxConnectTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remain := time.Until(deadline); remain < d {
+			d = remain
+		}
+	}
+	if d < 625*time.Microsecond {
+		d = 625 * time.Microsecond
+	}
+	return bluetooth.ConnectionParams{ConnectionTimeout: bluetooth.NewDuration(d)}
+}
+
+// connectPeripheral returns when the connection is up, the attempt fails,
+// or ctx is cancelled. On cancel it asks the platform to abort, then waits
+// for that attempt to finish before returning. Returning earlier would
+// release the radio lock while BlueZ was still connecting.
+func connectPeripheral(ctx context.Context, adapter *bluetooth.Adapter, addr bluetooth.Address) (bluetooth.Device, error) {
+	if err := ctx.Err(); err != nil {
+		return bluetooth.Device{}, err
+	}
+	type result struct {
+		dev bluetooth.Device
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		dev, err := dialPeripheral(ctx, adapter, addr)
+		done <- result{dev, err}
+	}()
+	select {
+	case res := <-done:
+		if err := ctx.Err(); err != nil {
+			if res.err == nil {
+				res.dev.Disconnect()
+			}
+			return bluetooth.Device{}, err
+		}
+		return res.dev, res.err
+	case <-ctx.Done():
+		abortPeripheral(addr)
+		res := <-done
+		if res.err == nil {
+			res.dev.Disconnect()
+		}
+		return bluetooth.Device{}, ctx.Err()
+	}
+}
+
+// bluezDevicePath is the BlueZ object path of a device on an adapter.
+func bluezDevicePath(adapter, mac string) string {
+	return adapter + "/dev_" + strings.ReplaceAll(mac, ":", "_")
+}
+
 func openSession(ctx context.Context, adapter *bluetooth.Adapter, addr bluetooth.Address, logf logFunc) (*session, error) {
 	var dev bluetooth.Device
 	var err error
@@ -186,9 +256,12 @@ func openSession(ctx context.Context, adapter *bluetooth.Adapter, addr bluetooth
 				return nil, ctx.Err()
 			}
 		}
-		dev, err = adapter.Connect(addr, bluetooth.ConnectionParams{})
+		dev, err = connectPeripheral(ctx, adapter, addr)
 		if err == nil {
 			break
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 	}
 	if err != nil {

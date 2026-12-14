@@ -11,6 +11,10 @@ type lampOutcome struct {
 	err  error
 }
 
+// sendToLamps is sendAll. Tests replace it to cover lamp failures
+// without a Bluetooth adapter.
+var sendToLamps = sendAll
+
 // deliver sends payload to every lamp.
 // It holds radio for the whole send, so overlapping requests wait
 // instead of using Bluetooth at the same time.
@@ -23,7 +27,7 @@ func deliver(ctx context.Context, timeout time.Duration, logf logFunc, lamps []l
 	defer radio.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	results, err := sendAll(ctx, lamps, payload, logf)
+	results, err := sendToLamps(ctx, lamps, payload, logf)
 	if err != nil {
 		return nil, err
 	}

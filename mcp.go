@@ -96,14 +96,30 @@ func serveMCP(ctx context.Context, cmd *cli.Command) error {
 }
 
 // requireBearer rejects requests without "Authorization: Bearer <token>".
+// The denial body is plain text, which is what the MCP endpoint has always returned.
 func requireBearer(token string, next http.Handler) http.Handler {
+	return requireBearerFn(token, next, func(w http.ResponseWriter) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="govee"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	})
+}
+
+// requireBearerJSON is requireBearer with a JSON denial body,
+// for the REST API, whose other errors are JSON too.
+func requireBearerJSON(token string, next http.Handler) http.Handler {
+	return requireBearerFn(token, next, func(w http.ResponseWriter) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="govee"`)
+		writeAPIError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+	})
+}
+
+func requireBearerFn(token string, next http.Handler, deny func(http.ResponseWriter)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheme, got, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		// Auth schemes are case-insensitive (RFC 9110).
 		// The comparison takes constant time, so timing reveals nothing about the token.
 		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="govee"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			deny(w)
 			return
 		}
 		next.ServeHTTP(w, r)
